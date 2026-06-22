@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 
 export default function Home() {
   const [linksText, setLinksText] = useState("");
@@ -9,41 +9,40 @@ export default function Home() {
   const [statusMessage, setStatusMessage] = useState("Đang kiểm tra kết nối tới Extension máy chủ...");
   const [isConverting, setIsConverting] = useState(false);
   const [results, setResults] = useState([]);
-  const wsRef = useRef(null);
 
-  // Đọc các API Endpoint từ biến môi trường, fallback về localhost
-  const WS_SERVER_URL = process.env.NEXT_PUBLIC_WS_SERVER_URL || "ws://localhost:8080?role=webui";
-  const HTTP_SERVER_URL = process.env.NEXT_PUBLIC_HTTP_SERVER_URL || "http://localhost:8080/convert";
+  // URL HTTP API Endpoint (Đọc từ Cloudflare Tunnel hoặc localhost)
+  const HTTP_SERVER_URL = process.env.NEXT_PUBLIC_HTTP_SERVER_URL || "http://localhost:8080";
 
   useEffect(() => {
-    function connectWS() {
-      const ws = new WebSocket(WS_SERVER_URL);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setIsServerOnline(true);
-        setStatusMessage("Máy chủ đang sẵn sàng nhận yêu cầu");
-      };
-
-      ws.onclose = () => {
+    // Thay vì dùng WebSocket, Client Web UI (bao gồm điện thoại) sẽ dùng HTTP GET để kiểm tra trạng thái Extension online
+    async function checkStatus() {
+      try {
+        const response = await fetch(`${HTTP_SERVER_URL}/status`);
+        if (response.ok) {
+          const data = await response.json();
+          if (data.online) {
+            setIsServerOnline(true);
+            setStatusMessage("Máy chủ đang sẵn sàng nhận yêu cầu");
+          } else {
+            setIsServerOnline(false);
+            setStatusMessage("Extension máy chủ hiện đang offline (chưa kết nối socket)");
+          }
+        } else {
+          setIsServerOnline(false);
+          setStatusMessage("Không kết nối được tới proxy server");
+        }
+      } catch (err) {
         setIsServerOnline(false);
-        setStatusMessage("Mất kết nối tới Máy chủ. Đang thử lại...");
-        setTimeout(connectWS, 3000);
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
+        setStatusMessage("Không kết nối được tới proxy server");
+      }
     }
 
-    connectWS();
+    checkStatus();
+    // Poll trạng thái mỗi 5 giây
+    const interval = setInterval(checkStatus, 5000);
 
-    return () => {
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
-    };
-  }, [WS_SERVER_URL]);
+    return () => clearInterval(interval);
+  }, [HTTP_SERVER_URL]);
 
   const handleConvert = async () => {
     if (!linksText.trim()) {
@@ -64,7 +63,7 @@ export default function Home() {
     setResults([]);
 
     try {
-      const response = await fetch(HTTP_SERVER_URL, {
+      const response = await fetch(`${HTTP_SERVER_URL}/convert`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
